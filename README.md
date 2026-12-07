@@ -1,12 +1,11 @@
-# Sift
+# SIFT
+OSINT tool hai jo Python (Flask) aur HTML sy bana hai.
 
-Sift ek OSINT tool hai jo Python (Flask) aur HTML se bana hai.
-
-## Files
+## FILES
 - app.py
 - sift.html
 - requirements.txt
 
-## Run karne ka tareeqa
+# PROCESS
 pip install -r requirements.txt
 gunicorn app:app

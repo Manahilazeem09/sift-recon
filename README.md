@@ -8,4 +8,5 @@ OSINT tool hai jo Python (Flask) aur HTML sy bana hai.
 
 # PROCESS
 pip install -r requirements.txt
+
 gunicorn app:app

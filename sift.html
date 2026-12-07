@@ -1,0 +1,533 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SIFT // DEEP DOMAIN & SUBFINDER HUD</title>
+  <style>
+    :root {
+      --bg-dark: #060304;
+      --panel-bg: rgba(13, 6, 9, 0.88);
+      --panel-alt: rgba(23, 9, 14, 0.92);
+      --red-main: #dc143c;
+      --red-bright: #ff244e;
+      --text-white: #ffffff;
+      --text-main: #f5e6ea;
+      --text-muted: #b09199;
+      --border-red: rgba(255, 36, 78, 0.52);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Courier New", Courier, monospace;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100vh;
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    .corner-web-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .hud-wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 1160px;
+      margin: 22px auto;
+      padding: 18px 22px 28px;
+      border: 1px solid var(--border-red);
+      background: rgba(8, 4, 6, 0.82);
+      box-shadow: 0 0 45px rgba(220, 20, 60, 0.22);
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12px;
+      letter-spacing: 1px;
+      color: var(--red-bright);
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 36, 78, 0.28);
+    }
+
+    .header-main {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 34px 0 20px;
+      border-bottom: 1px solid rgba(255, 36, 78, 0.32);
+    }
+
+    .brand {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+    }
+
+    .s-spider-wrap {
+      position: relative;
+      display: inline-block;
+      line-height: 0.92;
+      padding-right: 4px;
+    }
+
+    .s-letter {
+      font-size: 52px;
+      font-weight: 900;
+      color: var(--text-white);
+      letter-spacing: 1px;
+      text-shadow: 0 0 14px rgba(255, 36, 78, 0.28);
+    }
+
+    .black-spider-full {
+      position: absolute;
+      top: -14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 66px;
+      height: 68px;
+      pointer-events: none;
+      z-index: 2;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.9));
+    }
+
+    .brand-bold {
+      font-size: 46px;
+      font-weight: 900;
+      letter-spacing: 6px;
+      color: var(--text-white);
+      line-height: 0.92;
+    }
+
+    .hud-badge {
+      border: 1px solid var(--border-red);
+      padding: 6px 12px;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: 1.5px;
+      color: var(--red-bright);
+      background: rgba(255, 36, 78, 0.1);
+    }
+
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--panel-bg);
+      border: 1px solid var(--border-red);
+      padding: 12px 14px;
+      margin: 18px 0 14px;
+    }
+
+    .search-box input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-white);
+      font-size: 14px;
+      font-weight: bold;
+      letter-spacing: 0.8px;
+    }
+
+    .lock-btn {
+      background: var(--red-bright);
+      color: var(--text-white);
+      border: none;
+      padding: 10px 24px;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 2px;
+      cursor: pointer;
+      transition: 0.2s ease;
+    }
+
+    .lock-btn:hover {
+      background: #ff476c;
+    }
+
+    .status-line {
+      margin-bottom: 18px;
+      font-size: 12px;
+      color: var(--text-muted);
+      letter-spacing: 1px;
+    }
+
+    .status-line strong {
+      color: var(--red-bright);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1.35fr;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--panel-bg);
+      border: 1px solid rgba(255, 36, 78, 0.36);
+      padding: 16px;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid rgba(255, 36, 78, 0.25);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      color: var(--text-white);
+    }
+
+    .card-header span {
+      color: var(--red-bright);
+      font-size: 11px;
+    }
+
+    .kv-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      margin-bottom: 8px;
+      background: var(--panel-alt);
+      border-left: 3px solid var(--red-bright);
+      font-size: 12px;
+    }
+
+    .kv-label {
+      color: var(--text-muted);
+      font-weight: bold;
+      flex-shrink: 0;
+    }
+
+    .kv-val {
+      color: var(--text-white);
+      text-align: right;
+      word-break: break-word;
+    }
+
+    .raw-whois-box {
+      margin-top: 18px;
+      background: var(--panel-bg);
+      border: 1px solid rgba(255, 36, 78, 0.36);
+      padding: 16px;
+    }
+
+    .raw-whois-pre {
+      max-height: 260px;
+      overflow: auto;
+      background: #050203;
+      border: 1px solid rgba(255, 36, 78, 0.22);
+      padding: 12px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #f3dce2;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .sub-list {
+      max-height: 410px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-right: 4px;
+    }
+
+    .sub-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 12px;
+      background: var(--panel-alt);
+      border-left: 3px solid var(--red-main);
+      font-size: 12px;
+    }
+
+    .sub-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      word-break: break-all;
+    }
+
+    .sub-code {
+      color: var(--red-bright);
+      font-weight: bold;
+      flex-shrink: 0;
+    }
+
+    .sub-host {
+      color: var(--text-white);
+      font-weight: bold;
+    }
+
+    .sub-ip {
+      color: var(--text-muted);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 860px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      .sub-item {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <svg class="corner-web-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <g stroke="#ff1e42" fill="none">
+      <path d="M90 250 L1440 0" stroke-opacity="0.22" />
+      <path d="M90 250 L1440 160" stroke-opacity="0.24" />
+      <path d="M90 250 L1440 340" stroke-opacity="0.24" />
+      <path d="M90 250 L1440 540" stroke-opacity="0.22" />
+      <path d="M90 250 L1220 900" stroke-opacity="0.22" />
+      <path d="M90 250 L740 900" stroke-opacity="0.24" />
+      <path d="M90 250 L360 900" stroke-opacity="0.25" />
+      <path d="M90 250 L110 900" stroke-opacity="0.25" />
+      <path d="M90 250 L0 620" stroke-opacity="0.24" />
+      <path d="M90 250 L0 260" stroke-opacity="0.22" />
+      <path d="M90 250 L280 0" stroke-opacity="0.22" />
+      <path d="M90 250 L680 0" stroke-opacity="0.20" />
+
+      <path d="M190 0 Q155 150 0 190" stroke-opacity="0.24" />
+      <path d="M350 0 Q290 270 0 340" stroke-opacity="0.23" />
+      <path d="M540 0 Q440 410 0 510" stroke-opacity="0.21" />
+      <path d="M770 0 Q610 560 0 700" stroke-opacity="0.19" />
+      <path d="M1040 0 Q820 710 60 900" stroke-opacity="0.18" />
+      <path d="M1340 0 Q1050 820 340 900" stroke-opacity="0.16" />
+
+      <line x1="565" y1="0" x2="565" y2="235" stroke-opacity="0.28" />
+      <g transform="translate(565, 244)" fill="#070405" stroke="#ff244e" stroke-width="1.1">
+        <ellipse cx="0" cy="4" rx="5" ry="7" />
+        <circle cx="0" cy="-3" r="3" />
+        <path d="M-3 -3 L-9 -9 M-4 0 L-11 1 M-4 4 L-10 9 M-2 7 L-7 13" fill="none" />
+        <path d="M3 -3 L9 -9 M4 0 L11 1 M4 4 L10 9 M2 7 L7 13" fill="none" />
+      </g>
+    </g>
+  </svg>
+
+  <div class="hud-wrapper">
+    <div class="top-bar">
+      <div>RECON // WHOIS + SUBFINDER</div>
+      <div>STATUS: <span id="topStatus">STANDBY</span></div>
+      <div>PASSIVE CT + DNS // LOCAL-HUD</div>
+    </div>
+
+    <div class="header-main">
+      <div class="brand">
+        <div class="s-spider-wrap">
+          <svg class="black-spider-full" viewBox="0 0 110 112" xmlns="http://www.w3.org/2000/svg">
+            <g stroke="#ff244e" stroke-opacity="0.4" stroke-width="1" fill="none">
+              <line x1="55" y1="0" x2="55" y2="34" />
+              <path d="M24 58 Q55 44 86 58" />
+              <path d="M30 72 Q55 60 80 72" />
+            </g>
+            <g stroke="#040404" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M47 46 L22 18 L6 34" />
+              <path d="M45 54 L14 42 L2 64" />
+              <path d="M46 64 L18 76 L6 98" />
+              <path d="M50 72 L30 92 L24 108" />
+              <path d="M63 46 L88 18 L104 34" />
+              <path d="M65 54 L96 42 L108 64" />
+              <path d="M64 64 L92 76 L104 98" />
+              <path d="M60 72 L80 92 L86 108" />
+            </g>
+            <ellipse cx="55" cy="64" rx="13" ry="18" fill="#040404" stroke="#ff244e" stroke-width="1.1" />
+            <circle cx="55" cy="41" r="8" fill="#040404" stroke="#ff244e" stroke-width="1.1" />
+            <path d="M51 48 L49 55 M59 48 L61 55" stroke="#040404" stroke-width="2.8" stroke-linecap="round" />
+            <circle cx="52" cy="39" r="1.4" fill="#ff244e" />
+            <circle cx="58" cy="39" r="1.4" fill="#ff244e" />
+          </svg>
+          <span class="s-letter">S</span>
+        </div>
+        <div class="brand-bold">IFT</div>
+      </div>
+      <div class="hud-badge">DEEP DOMAIN // RECON</div>
+    </div>
+
+    <div class="search-box">
+      <input
+        id="targetInput"
+        type="text"
+        placeholder="[+] ENTER DOMAIN FOR DEEP WHOIS & SUBFINDER (e.g. github.com)"
+        onkeydown="if(event.key === 'Enter') lockTarget()"
+      />
+      <button class="lock-btn" onclick="lockTarget()">LOCK</button>
+    </div>
+
+    <div class="status-line">
+      FEED: <strong id="feedMessage">READY — ENTER DOMAIN AND PRESS LOCK</strong>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div>DEEP WHOIS INTEL</div>
+          <span>[SECTOR 26]</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">DOMAIN</span>
+          <span class="kv-val" id="wDomain">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">RESOLVED IP</span>
+          <span class="kv-val" id="wIp">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">REGISTRAR</span>
+          <span class="kv-val" id="wRegistrar">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">ORGANIZATION</span>
+          <span class="kv-val" id="wOrg">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">COUNTRY</span>
+          <span class="kv-val" id="wCountry">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">CREATED</span>
+          <span class="kv-val" id="wCreated">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">UPDATED</span>
+          <span class="kv-val" id="wUpdated">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">EXPIRES</span>
+          <span class="kv-val" id="wExpires">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">NAMESERVERS</span>
+          <span class="kv-val" id="wNs">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">STATUS</span>
+          <span class="kv-val" id="wStatus">—</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>DEEP SUBFINDER</div>
+          <span id="subCount">[SECTOR 32 // 0]</span>
+        </div>
+        <div id="subList" class="sub-list">
+          <div class="sub-item">
+            <div class="sub-left">
+              <span class="sub-code">IDLE</span>
+              <span class="sub-host">Awaiting domain target for deep passive subdomain scan...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="raw-whois-box">
+      <div class="card-header">
+        <div>RAW WHOIS DUMP</div>
+        <span>[CLI EQUIVALENT]</span>
+      </div>
+      <pre id="rawWhois" class="raw-whois-pre">Awaiting scan...</pre>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = window.location.protocol === "file:" ? "http://127.0.0.1:5000" : "";
+
+    async function lockTarget() {
+      const target = document.getElementById("targetInput").value.trim();
+      if (!target) {
+        document.getElementById("feedMessage").textContent = "ERROR — ENTER A DOMAIN FIRST";
+        return;
+      }
+
+      document.getElementById("topStatus").textContent = "DEEP SCANNING...";
+      document.getElementById("feedMessage").textContent = `RUNNING DEEP WHOIS & SUBFINDER ON ${target}...`;
+
+      try {
+        const res = await fetch(`${API_BASE}/api/domain?target=${encodeURIComponent(target)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Scan failed");
+
+        const w = data.whois || {};
+        document.getElementById("wDomain").textContent = w.domain || data.domain || "N/A";
+        document.getElementById("wIp").textContent = w.resolved_ip || "N/A";
+        document.getElementById("wRegistrar").textContent = w.registrar || "N/A";
+        document.getElementById("wOrg").textContent = w.org || "N/A";
+        document.getElementById("wCountry").textContent = w.country || "N/A";
+        document.getElementById("wCreated").textContent = w.created || "N/A";
+        document.getElementById("wUpdated").textContent = w.updated || "N/A";
+        document.getElementById("wExpires").textContent = w.expires || "N/A";
+        document.getElementById("wNs").textContent = w.nameservers || "N/A";
+        document.getElementById("wStatus").textContent = w.status || "N/A";
+        document.getElementById("rawWhois").textContent = w.raw || "No raw WHOIS text returned.";
+
+        const subs = data.subdomains || [];
+        const total = data.total_subdomains ?? subs.length;
+        document.getElementById("subCount").textContent = `[SECTOR 32 // ${total}]`;
+
+        const subList = document.getElementById("subList");
+        subList.innerHTML = "";
+
+        if (subs.length === 0) {
+          subList.innerHTML = `
+            <div class="sub-item">
+              <div class="sub-left">
+                <span class="sub-code">00</span>
+                <span class="sub-host">No subdomains found for ${data.domain}</span>
+              </div>
+            </div>`;
+        } else {
+          subs.forEach((item, idx) => {
+            const code = String(idx + 1).padStart(2, "0");
+            const host = typeof item === "string" ? item : item.host;
+            const ip = typeof item === "string" ? "" : item.ip;
+            subList.innerHTML += `
+              <div class="sub-item">
+                <div class="sub-left">
+                  <span class="sub-code">SUB ${code}</span>
+                  <span class="sub-host">${host}</span>
+                </div>
+                <span class="sub-ip">${ip}</span>
+              </div>`;
+          });
+        }
+
+        document.getElementById("topStatus").textContent = `LOCKED // ${data.domain.toUpperCase()}`;
+        document.getElementById("feedMessage").textContent = `DEEP RECON COMPLETE — ${total} SUBDOMAINS + WHOIS LOADED FOR ${data.domain}`;
+      } catch (err) {
+        document.getElementById("topStatus").textContent = "BACKEND OFFLINE";
+        document.getElementById("feedMessage").textContent = `ERROR — ${err.message} (Ensure python app.py is running on 127.0.0.1:5000)`;
+      }
+    }
+  </script>
+</body>
+</html>

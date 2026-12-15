@@ -1,19 +1,47 @@
 import json
+import re
 import socket
+from concurrent.futures import ThreadPoolExecutor
+
 import requests
 import whois
 from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 
 app = Flask(__name__)
-CORS(app)
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": ["http://127.0.0.1:5000", "http://localhost:5000"]
+        }
+    },
+)
+limiter = Limiter(
+    key_func=get_remote_address,
+    app=app,
+    storage_uri="memory://",
+)
+
+DOMAIN_REGEX = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$"
+)
+
+
+def is_valid_domain(domain: str) -> bool:
+    return bool(domain and DOMAIN_REGEX.fullmatch(domain))
 
 
 def clean_domain(raw: str) -> str:
     d = raw.strip().lower()
-    d = d.replace("https://", "").replace("http://", "")
-    d = d.split("/")[0].split(":")[0]
-    if d.startswith("www."):
+    if d.startswith(("http://", "https://")):
+        d = re.sub(r"^https?://", "", d)
+        d = d.split("/")[0].split(":")[0]
+    else:
+        d = d.rstrip("/")
+    if d.startswith("www.") and d.count(".") >= 2:
         d = d[4:]
     return d
 
@@ -106,6 +134,15 @@ def rdap_lookup(domain: str) -> dict:
     return info
 
 
+def resolve_host(sub: str) -> dict:
+    ip = "UNRESOLVED"
+    try:
+        ip = socket.gethostbyname(sub)
+    except Exception:
+        pass
+    return {"host": sub, "ip": ip}
+
+
 def fetch_subdomains(domain: str):
     found = set()
     try:
@@ -119,7 +156,7 @@ def fetch_subdomains(domain: str):
                 name_val = entry.get("name_value", "")
                 for line in str(name_val).splitlines():
                     sub = line.strip().lower().lstrip("*.")
-                    if sub.endswith("." + domain) or sub == domain:
+                    if (sub.endswith("." + domain) or sub == domain) and is_valid_domain(sub):
                         found.add(sub)
     except Exception:
         pass
@@ -130,32 +167,43 @@ def fetch_subdomains(domain: str):
             timeout=10,
             headers={"User-Agent": "SiftRecon/1.0"},
         )
-        if r2.status_code == 200 and "error" not in r2.text.lower():
-            for line in r2.text.splitlines():
-                parts = line.split(",")
-                if parts:
-                    sub = parts[0].strip().lower()
-                    if sub.endswith("." + domain) or sub == domain:
-                        found.add(sub)
+        if r2.status_code == 200:
+            body = r2.text.strip()
+            lower_body = body.lower()
+            is_api_error = (
+                not body
+                or bool(re.match(r"^error(?:\s|:|$)", lower_body))
+                or "error check your search parameter" in lower_body
+                or "api count exceeded" in lower_body
+            )
+            if not is_api_error:
+                for line in body.splitlines():
+                    parts = line.split(",")
+                    if len(parts) >= 2:
+                        sub = parts[0].strip().lower()
+                        if (sub.endswith("." + domain) or sub == domain) and is_valid_domain(sub):
+                            found.add(sub)
     except Exception:
         pass
 
-    detailed = []
-    for sub in sorted(found)[:80]:
-        ip = "UNRESOLVED"
-        try:
-            ip = socket.gethostbyname(sub)
-        except Exception:
-            pass
-        detailed.append({"host": sub, "ip": ip})
-    return detailed
+    targets = sorted(found)[:80]
+    if not targets:
+        return []
+    with ThreadPoolExecutor(max_workers=min(20, len(targets))) as executor:
+        return list(executor.map(resolve_host, targets))
+
+
+@app.errorhandler(429)
+def ratelimit_handler(e):
+    return jsonify({"error": "Rate limit exceeded. Maximum 10 requests per minute allowed."}), 429
 
 
 @app.route("/api/domain", methods=["GET"])
+@limiter.limit("10 per minute")
 def domain_recon():
     raw_target = request.args.get("target", "")
     domain = clean_domain(raw_target)
-    if not domain or "." not in domain:
+    if not is_valid_domain(domain):
         return jsonify({"error": "Invalid domain target"}), 400
 
     resolved_ip = "N/A"
@@ -258,4 +306,4 @@ def home():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, debug=False)

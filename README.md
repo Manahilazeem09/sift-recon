@@ -2,8 +2,6 @@
 
 ## Description
 SIFT is a web-based passive reconnaissance and OSINT utility built with Flask that helps inspect domains, resolve subdomains in parallel, and check key network/web details with input validation and rate limiting.
-## Screenshot
-![SIFT Tool Screenshot](screenshot.png)
 ## Setup Steps
 1. Download or open the project folder (`sift-recon`).
 2. Install required dependencies: `pip install -r requirements.txt`

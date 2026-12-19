@@ -1,4 +1,3 @@
-import ipaddress
 import json
 import logging
 import os
@@ -8,8 +7,8 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import requests
 import whois
@@ -17,6 +16,19 @@ from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+
+from recon_modules import (
+    analyze_email_posture,
+    audit_web_security,
+    build_findings_summary,
+    classify_subdomain,
+    is_public_ip,
+    is_valid_domain,
+    mask_email,
+    parse_target,
+    resolve_public_ip,
+    safe_get_bounded,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -53,6 +65,7 @@ CORS(
         r"/api/*": {
             "origins": ALLOWED_ORIGINS,
             "methods": ["GET"],
+            "allow_headers": ["Content-Type", "X-Sift-Authorized"],
         }
     },
 )
@@ -64,15 +77,8 @@ limiter = Limiter(
     storage_uri="memory://",
 )
 
-DOMAIN_REGEX = re.compile(
-    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$"
-)
-BLOCKED_TLDS = {"local", "internal", "localhost", "lan", "home", "arpa", "onion", "invalid", "test"}
-
-MAX_RAW_INPUT_LEN = 512
 MAX_WHOIS_BYTES = 256 * 1024
 MAX_RAW_WHOIS_CHARS = 50_000
-MAX_RDAP_BYTES = 512 * 1024
 MAX_CRTSH_BYTES = 4 * 1024 * 1024
 MAX_HACKERTARGET_BYTES = 512 * 1024
 MAX_SUBDOMAINS = 60
@@ -81,79 +87,11 @@ DNS_BATCH_TIMEOUT_SEC = 6.0
 CACHE_TTL_SECONDS = 300
 CACHE_MAX_ENTRIES = 128
 _cache_lock = threading.Lock()
-_domain_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_scan_cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 
-# Reuse HTTP connections and bound DNS worker threads globally across requests.
 HTTP_SESSION = requests.Session()
-HTTP_SESSION.headers.update({"User-Agent": "SiftRecon/1.1"})
-DNS_EXECUTOR = ThreadPoolExecutor(max_workers=10, thread_name_prefix="sift-dns")
-
-
-def is_valid_domain(domain: str) -> bool:
-    if not domain or not DOMAIN_REGEX.fullmatch(domain):
-        return False
-    tld = domain.rsplit(".", 1)[-1]
-    return tld not in BLOCKED_TLDS
-
-
-def clean_domain(raw: str) -> str:
-    if not isinstance(raw, str):
-        return ""
-    text = raw.strip()
-    if not text or len(text) > MAX_RAW_INPUT_LEN:
-        return ""
-
-    # Reject non-HTTP(S) schemes like file://, ftp://, javascript:, data:, mailto:
-    if "://" in text:
-        scheme = text.split("://", 1)[0].lower()
-        if scheme not in ("http", "https"):
-            return ""
-        candidate = text
-    else:
-        head = text.split("/", 1)[0]
-        if ":" in head and not re.fullmatch(r"[a-zA-Z0-9.-]+:\d{1,5}", head):
-            return ""
-        candidate = f"http://{text}"
-
-    try:
-        parsed = urlsplit(candidate)
-    except ValueError:
-        return ""
-
-    host = (parsed.hostname or "").strip(".").lower()
-    if not host:
-        return ""
-
-    if host.startswith("www.") and host.count(".") >= 2:
-        host = host[4:]
-
-    return host
-
-
-def is_public_ip(ip_str: str) -> bool:
-    try:
-        ip_obj = ipaddress.ip_address(ip_str)
-        return (
-            ip_obj.is_global
-            and not ip_obj.is_multicast
-            and not ip_obj.is_unspecified
-            and not ip_obj.is_private
-            and not ip_obj.is_loopback
-            and not ip_obj.is_link_local
-            and not ip_obj.is_reserved
-        )
-    except ValueError:
-        return False
-
-
-def resolve_public_ip(host: str, fallback: str = "N/A") -> str:
-    try:
-        ip = socket.gethostbyname(host)
-    except OSError:
-        return fallback
-    if not is_public_ip(ip):
-        return "REDACTED (PRIVATE)"
-    return ip
+HTTP_SESSION.headers.update({"User-Agent": "SiftRecon/2.0"})
+DNS_EXECUTOR = ThreadPoolExecutor(max_workers=12, thread_name_prefix="sift-dns")
 
 
 def fmt_single(val) -> str:
@@ -191,28 +129,6 @@ def _recv_bounded(sock: socket.socket, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-def _safe_get_bounded(url: str, params: dict | None, timeout: int, max_bytes: int) -> tuple[int, bytes]:
-    with HTTP_SESSION.get(
-        url,
-        params=params,
-        timeout=timeout,
-        stream=True,
-        allow_redirects=True,
-    ) as resp:
-        content_len = resp.headers.get("Content-Length")
-        if content_len and content_len.isdigit() and int(content_len) > max_bytes:
-            raise ValueError(f"Upstream response too large ({content_len} bytes)")
-
-        buf = bytearray()
-        for chunk in resp.iter_content(chunk_size=16384):
-            if not chunk:
-                continue
-            buf.extend(chunk)
-            if len(buf) > max_bytes:
-                break
-        return resp.status_code, bytes(buf[:max_bytes])
-
-
 def raw_socket_whois(domain: str) -> str:
     """Fallback raw WHOIS query over port 43 with strict size and SSRF guards."""
     try:
@@ -236,7 +152,6 @@ def raw_socket_whois(domain: str) -> str:
         if not is_valid_domain(target_srv):
             return iana_resp.strip()[:MAX_RAW_WHOIS_CHARS]
 
-        # Prevent SSRF against internal/loopback hosts via spoofed referrals.
         resolved = socket.gethostbyname(target_srv)
         if not is_public_ip(resolved):
             logger.warning("Blocked non-public WHOIS referral host: %s (%s)", target_srv, resolved)
@@ -256,11 +171,13 @@ def raw_socket_whois(domain: str) -> str:
 def rdap_lookup(domain: str) -> dict:
     info = {}
     try:
-        status_code, raw_bytes = _safe_get_bounded(
+        status_code, raw_bytes, _ = safe_get_bounded(
+            HTTP_SESSION,
             f"https://rdap.org/domain/{domain}",
             params=None,
             timeout=8,
-            max_bytes=MAX_RDAP_BYTES,
+            max_bytes=512 * 1024,
+            allow_redirects=True,
         )
         if status_code != 200:
             return info
@@ -312,15 +229,20 @@ def rdap_lookup(domain: str) -> dict:
     return info
 
 
-def resolve_host(sub: str) -> dict:
-    return {"host": sub, "ip": resolve_public_ip(sub, fallback="UNRESOLVED")}
+def resolve_host(sub: str, root_domain: str) -> dict:
+    return {
+        "host": sub,
+        "ip": resolve_public_ip(sub, fallback="UNRESOLVED"),
+        "tag": classify_subdomain(sub, root_domain),
+    }
 
 
 def fetch_subdomains(domain: str) -> list[dict]:
     found: set[str] = set()
 
     try:
-        status_code, raw_bytes = _safe_get_bounded(
+        status_code, raw_bytes, _ = safe_get_bounded(
+            HTTP_SESSION,
             "https://crt.sh/",
             params={"q": f"%.{domain}", "output": "json"},
             timeout=12,
@@ -341,7 +263,8 @@ def fetch_subdomains(domain: str) -> list[dict]:
         logger.warning("crt.sh lookup failed for %s: %s", domain, exc)
 
     try:
-        status_code, raw_bytes = _safe_get_bounded(
+        status_code, raw_bytes, _ = safe_get_bounded(
+            HTTP_SESSION,
             "https://api.hackertarget.com/hostsearch/",
             params={"q": domain},
             timeout=10,
@@ -370,46 +293,58 @@ def fetch_subdomains(domain: str) -> list[dict]:
     if not targets:
         return []
 
-    futures = {DNS_EXECUTOR.submit(resolve_host, sub): sub for sub in targets}
+    futures = {DNS_EXECUTOR.submit(resolve_host, sub, domain): sub for sub in targets}
     done, not_done = wait(futures.keys(), timeout=DNS_BATCH_TIMEOUT_SEC)
 
-    resolved_map: dict[str, str] = {}
+    resolved_map: dict[str, dict] = {}
     for fut in done:
         sub = futures[fut]
         try:
-            res = fut.result()
-            resolved_map[sub] = res["ip"]
+            resolved_map[sub] = fut.result()
         except Exception:
-            resolved_map[sub] = "UNRESOLVED"
+            resolved_map[sub] = {
+                "host": sub,
+                "ip": "UNRESOLVED",
+                "tag": classify_subdomain(sub, domain),
+            }
 
     for fut in not_done:
         fut.cancel()
-        resolved_map[futures[fut]] = "TIMEOUT"
+        sub = futures[fut]
+        resolved_map[sub] = {
+            "host": sub,
+            "ip": "TIMEOUT",
+            "tag": classify_subdomain(sub, domain),
+        }
 
-    return [{"host": sub, "ip": resolved_map.get(sub, "UNRESOLVED")} for sub in targets]
+    # Sort HIGH-VALUE and DEV/STAGING first so critical surface isn't missed.
+    priority = {"HIGH-VALUE": 0, "DEV/STAGING": 1, "API": 2, "MAIL": 3, "STANDARD": 4}
+    rows = [resolved_map[sub] for sub in targets]
+    rows.sort(key=lambda r: (priority.get(r["tag"], 5), r["ip"] in ("UNRESOLVED", "TIMEOUT"), r["host"]))
+    return rows
 
 
-def _cache_get(domain: str) -> dict | None:
+def _cache_get(cache_key: str) -> dict | None:
     now = time.monotonic()
     with _cache_lock:
-        entry = _domain_cache.get(domain)
+        entry = _scan_cache.get(cache_key)
         if not entry:
             return None
         ts, payload = entry
         if now - ts > CACHE_TTL_SECONDS:
-            _domain_cache.pop(domain, None)
+            _scan_cache.pop(cache_key, None)
             return None
-        _domain_cache.move_to_end(domain)
+        _scan_cache.move_to_end(cache_key)
         return payload
 
 
-def _cache_set(domain: str, payload: dict) -> None:
+def _cache_set(cache_key: str, payload: dict) -> None:
     now = time.monotonic()
     with _cache_lock:
-        _domain_cache[domain] = (now, payload)
-        _domain_cache.move_to_end(domain)
-        while len(_domain_cache) > CACHE_MAX_ENTRIES:
-            _domain_cache.popitem(last=False)
+        _scan_cache[cache_key] = (now, payload)
+        _scan_cache.move_to_end(cache_key)
+        while len(_scan_cache) > CACHE_MAX_ENTRIES:
+            _scan_cache.popitem(last=False)
 
 
 @app.before_request
@@ -475,12 +410,23 @@ def internal_error_handler(exc):
 @app.route("/api/domain", methods=["GET"])
 @limiter.limit("10 per minute")
 def domain_recon():
-    raw_target = request.args.get("target", "")
-    domain = clean_domain(raw_target)
-    if not is_valid_domain(domain):
-        return jsonify({"error": "Invalid or disallowed domain target"}), 400
+    if request.headers.get("X-Sift-Authorized", "").strip().lower() != "true":
+        return jsonify({"error": "Authorization confirmation required before scanning."}), 403
 
-    cached = _cache_get(domain)
+    raw_target = request.args.get("target", "")
+    parsed = parse_target(raw_target)
+    if not parsed["valid"]:
+        return jsonify({"error": "Invalid or disallowed domain/email target"}), 400
+
+    mode = parsed["mode"]
+    domain = parsed["domain"]
+    email = parsed["email"]
+    cache_key = f"{mode}:{email or domain}"
+
+    audit_target = mask_email(email) if mode == "email" else domain
+    logger.info("SCAN mode=%s target=%s client=%s", mode, audit_target, get_remote_address())
+
+    cached = _cache_get(cache_key)
     if cached is not None:
         resp = jsonify(cached)
         resp.headers["X-Cache"] = "HIT"
@@ -517,7 +463,6 @@ def domain_recon():
     except Exception as exc:
         logger.warning("python-whois failed for %s: %s", domain, exc)
 
-    # Only query RDAP if any core field is still missing.
     if "N/A" in (registrar, created, updated, expires, nameservers, status):
         rd = rdap_lookup(domain)
         if registrar == "N/A" and rd.get("registrar"):
@@ -567,15 +512,35 @@ def domain_recon():
         "raw": raw_text,
     }
 
-    subs = fetch_subdomains(domain)
+    # Run subdomain discovery, email posture audit, and web TLS/headers audit in parallel.
+    sub_fut = DNS_EXECUTOR.submit(fetch_subdomains, domain)
+    email_fut = DNS_EXECUTOR.submit(analyze_email_posture, HTTP_SESSION, domain, email)
+    web_fut = DNS_EXECUTOR.submit(audit_web_security, HTTP_SESSION, domain, resolved_ip)
+
+    subs = sub_fut.result()
+    email_posture = email_fut.result()
+    web_security = web_fut.result()
+    findings = build_findings_summary(domain, email_posture, web_security, subs)
+
+    high_value_count = sum(1 for s in subs if s.get("tag") == "HIGH-VALUE")
+    resolved_count = sum(1 for s in subs if s.get("ip") not in ("UNRESOLVED", "TIMEOUT"))
 
     payload = {
+        "version": "2.0",
+        "scanned_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "mode": mode,
+        "target": email if mode == "email" else domain,
         "domain": domain,
         "whois": whois_data,
+        "email_posture": email_posture,
+        "web_security": web_security,
+        "findings": findings,
         "subdomains": subs,
         "total_subdomains": len(subs),
+        "high_value_subdomains": high_value_count,
+        "resolved_subdomains": resolved_count,
     }
-    _cache_set(domain, payload)
+    _cache_set(cache_key, payload)
 
     resp = jsonify(payload)
     resp.headers["X-Cache"] = "MISS"

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SIFT // DEEP DOMAIN &amp; SUBFINDER HUD</title>
+  <title>SIFT v2.0 // PASSIVE OSINT &amp; RADAR-WEB HUD</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -41,9 +41,9 @@
 
   <div class="hud-wrapper">
     <div class="top-bar">
-      <div>RECON // WHOIS + SUBFINDER</div>
+      <div>RECON // WHOIS + SUBFINDER + EMAIL OSINT</div>
       <div>STATUS: <span id="topStatus">STANDBY</span></div>
-      <div>PASSIVE CT + DNS // LOCAL-HUD</div>
+      <div>AUTHORIZED PASSIVE HUD // v2.0</div>
     </div>
 
     <div class="header-main">
@@ -75,7 +75,11 @@
         </div>
         <div class="brand-bold">IFT</div>
       </div>
-      <div class="hud-badge">DEEP DOMAIN // RECON</div>
+      <div class="header-actions">
+        <div class="hud-badge">PASSIVE OSINT // v2.0</div>
+        <button id="exportMdBtn" class="export-btn" type="button" disabled>EXPORT MD</button>
+        <button id="exportJsonBtn" class="export-btn" type="button" disabled>EXPORT JSON</button>
+      </div>
     </div>
 
     <div class="search-box">
@@ -85,13 +89,134 @@
         maxlength="253"
         autocomplete="off"
         spellcheck="false"
-        placeholder="[+] ENTER DOMAIN FOR DEEP WHOIS &amp; SUBFINDER (e.g. github.com)"
+        placeholder="[+] ENTER DOMAIN OR EMAIL (e.g. github.com or security@github.com)"
       />
       <button id="lockBtn" class="lock-btn" type="button">LOCK</button>
     </div>
 
+    <label id="authGate" class="auth-gate">
+      <input id="authCheckbox" type="checkbox" />
+      <span>AUTHORIZED SCOPE ONLY — I confirm permission / educational scope for passive public OSINT on this target.</span>
+    </label>
+
     <div class="status-line">
-      FEED: <strong id="feedMessage">READY — ENTER DOMAIN AND PRESS LOCK</strong>
+      FEED: <strong id="feedMessage">READY — CONFIRM AUTHORIZATION, ENTER DOMAIN OR EMAIL, AND PRESS LOCK</strong>
+    </div>
+
+    <div class="posture-grid">
+      <div class="posture-tile">
+        <div class="posture-label">WEB SECURITY GRADE</div>
+        <div class="posture-val" id="pGrade">—</div>
+      </div>
+      <div class="posture-tile">
+        <div class="posture-label">EMAIL SPOOFING RISK</div>
+        <div class="posture-val" id="pSpoof">—</div>
+      </div>
+      <div class="posture-tile">
+        <div class="posture-label">TLS CERTIFICATE</div>
+        <div class="posture-val" id="pTls">—</div>
+      </div>
+      <div class="posture-tile">
+        <div class="posture-label">EXPOSURE SURFACE</div>
+        <div class="posture-val" id="pExposure">—</div>
+      </div>
+    </div>
+
+    <div class="card graph-card">
+      <div class="card-header">
+        <div>SPIDER-WEB RADAR GRAPH // ATTACK SURFACE MAP</div>
+        <div class="chip-group" role="group" aria-label="Graph filter">
+          <button class="chip-btn active" data-graph-filter="all" type="button">ALL</button>
+          <button class="chip-btn" data-graph-filter="high" type="button">HIGH-VALUE</button>
+          <button class="chip-btn" data-graph-filter="core" type="button">CORE INTEL</button>
+        </div>
+      </div>
+      <div class="graph-scroll">
+        <svg id="radarWebSvg" viewBox="0 0 920 380" class="radar-svg" role="img" aria-label="Interactive spider-web attack surface graph">
+          <g id="radarGridLayer"></g>
+          <g id="radarEdgesLayer"></g>
+          <g id="radarNodesLayer"></g>
+        </svg>
+      </div>
+      <div class="graph-inspector">
+        <span id="inspTitle" class="insp-title">RADAR STANDBY</span>
+        <span id="inspDetail" class="insp-detail">Run a scan, then hover or click any web node to inspect its IP, tag, and record.</span>
+      </div>
+    </div>
+
+    <div class="grid-2 audit-grid">
+      <div class="card">
+        <div class="card-header">
+          <div>KEY FINDINGS &amp; TLS / HEADERS</div>
+          <span id="findingsBadge">[0 FINDINGS]</span>
+        </div>
+        <div id="findingsList" class="findings-list">
+          <div class="finding-item info">
+            <span class="sev-badge info">IDLE</span>
+            <div class="finding-body">
+              <div class="finding-title">Awaiting target scan</div>
+              <div class="finding-detail">Prioritized risks, TLS expiry, and missing security headers will appear here.</div>
+            </div>
+          </div>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">TLS VERSION / ISSUER</span>
+          <span class="kv-val" id="tTlsInfo">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">HEADERS PRESENT</span>
+          <span class="kv-val" id="tHeadersOk">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">HEADERS MISSING</span>
+          <span class="kv-val" id="tHeadersMiss">—</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>EMAIL OSINT &amp; SPOOFING AUDIT</div>
+          <span id="emailModeBadge">[DOMAIN POSTURE]</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">SPOOFING RISK</span>
+          <span class="kv-val" id="eSpoofRisk">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">MX SERVERS</span>
+          <span class="kv-val" id="eMx">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">SPF RECORD</span>
+          <span class="kv-val" id="eSpf">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">DMARC POLICY</span>
+          <span class="kv-val" id="eDmarc">—</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-label">DNSSEC (AD)</span>
+          <span class="kv-val" id="eDnssec">—</span>
+        </div>
+        <div id="emailSpecificBox" class="email-specific hidden">
+          <div class="kv-row">
+            <span class="kv-label">EMAIL TARGET</span>
+            <span class="kv-val" id="eAddr">—</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">TYPE / DISPOSABLE</span>
+            <span class="kv-val" id="eFlags">—</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">GRAVATAR PROFILE</span>
+            <span class="kv-val" id="eGravatar">—</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">OPENPGP KEYSERVER</span>
+            <span class="kv-val" id="ePgp">—</span>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="grid-2">
@@ -145,13 +270,20 @@
       <div class="card">
         <div class="card-header">
           <div>DEEP SUBFINDER</div>
-          <span id="subCount">[SECTOR 32 // 0]</span>
+          <div class="sub-header-right">
+            <div class="chip-group" role="group" aria-label="Subdomain filter">
+              <button class="chip-btn active" data-sub-filter="all" type="button">ALL</button>
+              <button class="chip-btn" data-sub-filter="high" type="button">HIGH-VALUE</button>
+              <button class="chip-btn" data-sub-filter="resolved" type="button">LIVE IP</button>
+            </div>
+            <span id="subCount">[SECTOR 32 // 0]</span>
+          </div>
         </div>
         <div id="subList" class="sub-list">
           <div class="sub-item">
             <div class="sub-left">
               <span class="sub-code">IDLE</span>
-              <span class="sub-host">Awaiting domain target for deep passive subdomain scan...</span>
+              <span class="sub-host">Awaiting target for passive subdomain &amp; risk scan...</span>
             </div>
           </div>
         </div>
